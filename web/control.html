@@ -7,12 +7,21 @@
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; font-family: "Segoe UI", system-ui, Arial, sans-serif; background: #14141b; color: #e8e8ee; }
-  main { max-width: 980px; margin: 0 auto; padding: 20px; }
+  main { padding: 20px 24px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; align-items: start; }
+  @media (min-width: 1200px) { .layout { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
   h1 { font-size: 20px; margin: 0 0 4px; }
   .sub { color: #8b8b99; font-size: 13px; margin-bottom: 18px; }
   .sub a { color: #8ab4ff; }
   section { background: #1d1d27; border: 1px solid #2b2b38; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: #8b8b99; margin: 0 0 12px; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: #8b8b99; margin: 0 0 12px;
+               cursor: pointer; user-select: none; display: flex; align-items: center; gap: 8px; }
+  section h2::before { content: "▾"; font-size: 14px; width: 12px; color: #6d6d80; }
+  section h2:hover { color: #c4c4d4; }
+  section.collapsed { padding-top: 12px; padding-bottom: 12px; }
+  section.collapsed h2 { margin: 0; }
+  section.collapsed h2::before { content: "▸"; }
+  section.collapsed > :not(h2) { display: none !important; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   input[type=text] { background: #0f0f15; color: #fff; border: 1px solid #343444; border-radius: 8px; padding: 9px 11px; font-size: 15px; }
   button { border: 0; border-radius: 8px; padding: 10px 16px; font-size: 15px; font-weight: 600; cursor: pointer; background: #2e2e3d; color: #fff; }
@@ -25,14 +34,15 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
   .judge { border-radius: 10px; padding: 14px; background: #262633; border: 2px solid transparent; }
   .judge.pressed { border-color: #ff2d55; background: #3a1a26; }
-  .judge .nm { font-size: 18px; font-weight: 700; }
+  .judge .nm { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+  .judge .wants { margin-top: 6px; }
   .judge .meta { font-size: 12px; color: #9a9aab; margin: 4px 0 10px; }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; background: #666; }
   .dot.on { background: #2ecc71; box-shadow: 0 0 6px #2ecc71; }
   table { border-collapse: collapse; }
   td { padding: 4px 6px; }
   .muted { color: #8b8b99; font-size: 13px; }
-  .badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: #ff2d55; margin-left: 6px; }
+  .badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: #ff2d55; white-space: nowrap; display: inline-block; }
   .now { font-size: 22px; margin-bottom: 12px; }
   .now b { color: #ff6b88; }
   textarea { flex: 1; min-width: 240px; background: #0f0f15; color: #fff; border: 1px solid #343444; border-radius: 8px;
@@ -63,7 +73,9 @@
   <h1>Show control <span id="conn">disconnected – retrying…</span></h1>
   <div class="sub">Stage display: <a href="/" target="_blank" id="displink">/</a> &nbsp;·&nbsp; Keys: <b>1–9</b> test press, <b>Ctrl+Enter</b> next contestant</div>
 
-  <section>
+  <div class="layout">
+  <div>
+  <section data-sec="round">
     <h2>Round</h2>
     <div class="now">On stage: <b id="now">—</b></div>
     <div class="row">
@@ -74,7 +86,13 @@
     <p class="muted" id="liveHelp"></p>
   </section>
 
-  <section>
+  <section data-sec="judges">
+    <h2>Judges &amp; buttons</h2>
+    <div class="grid" id="judges"></div>
+    <p class="muted">Click <b>Test press</b> to fire a judge without hardware. Click <b>Undo</b> if a judge pressed by accident.</p>
+  </section>
+
+  <section data-sec="queue">
     <h2>Contestant queue</h2>
     <div class="row" style="align-items:flex-start">
       <textarea id="addNames" rows="3" placeholder="Add contestants – one name per line (you can paste a whole list)"></textarea>
@@ -84,19 +102,15 @@
     <p class="muted" id="queueEmpty">The queue is empty. Add names above – <b>Next contestant</b> brings them on in order.</p>
   </section>
 
-  <section>
+  </div>
+  <div>
+  <section data-sec="results">
     <h2>Results so far <span class="muted" style="text-transform:none;letter-spacing:0">(also saved to results.csv)</span></h2>
     <table id="history" class="hist"></table>
     <p class="muted" id="histEmpty">No finished contestants yet.</p>
   </section>
 
-  <section>
-    <h2>Judges &amp; buttons</h2>
-    <div class="grid" id="judges"></div>
-    <p class="muted">Click <b>Test press</b> to fire a judge without hardware. Click <b>Undo</b> if a judge pressed by accident.</p>
-  </section>
-
-  <section id="lightingSec">
+  <section id="lightingSec" data-sec="lighting">
     <h2>Lighting desk (Art-Net / sACN)</h2>
     <p class="muted" id="lightStatus"></p>
     <div class="lgrid">
@@ -124,7 +138,7 @@
       <b>pulse</b> channels go up for the pulse length. <b>Test</b> sends a pulse so you can patch the desk.</p>
   </section>
 
-  <section>
+  <section data-sec="settings">
     <h2>Settings</h2>
     <div class="row" style="margin-bottom:12px">
       <label class="muted">Show title</label>
@@ -138,6 +152,8 @@
     </div>
     <p class="muted">The ID must match <code>JUDGE_ID</code> in that judge's ESP32 firmware.</p>
   </section>
+  </div>
+  </div>
 </main>
 
 <script>
@@ -172,7 +188,7 @@ function render(s) {
       ${j.online && j.rssi != null ? ` · wifi ${j.rssi} dBm` : ""} · ID ${j.id}
       ${j.online && /^\d+\.\d+\.\d+\.\d+$/.test(j.ip || "") ? ` · <a href="http://${j.ip}/" target="_blank" style="color:#8ab4ff">⚙ button settings</a>` : ""}</div>`;
     d.querySelector(".nm").textContent = j.name;
-    if (j.pressed) d.querySelector(".nm").insertAdjacentHTML("beforeend", `<span class="badge">#${j.order} WANTS YOU</span>`);
+    if (j.pressed) d.querySelector(".nm").insertAdjacentHTML("afterend", `<div class="wants"><span class="badge">#${j.order} WANTS YOU</span></div>`);
     const b = document.createElement("button");
     b.textContent = j.pressed ? "Undo" : "Test press";
     b.onclick = () => post(j.pressed ? "/api/unpress" : "/api/press", { judge: j.id });
@@ -323,6 +339,22 @@ document.addEventListener("keydown", e => {
   if (e.ctrlKey && e.key === "Enter") { $("next").click(); return; }
   if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
   if (/^[1-9]$/.test(e.key)) post("/api/press", { judge: +e.key });
+});
+
+// ---------- collapsible sections (remembered in this browser) ----------
+const COLLAPSED_DEFAULT = ["lighting", "settings"];
+let collapsed;
+try { collapsed = JSON.parse(localStorage.getItem("collapsedSections")); } catch { }
+if (!Array.isArray(collapsed)) collapsed = COLLAPSED_DEFAULT;
+document.querySelectorAll("section[data-sec]").forEach(sec => {
+  const k = sec.dataset.sec, h = sec.querySelector("h2");
+  sec.classList.toggle("collapsed", collapsed.includes(k));
+  h.title = "Click to show / hide";
+  h.onclick = () => {
+    sec.classList.toggle("collapsed");
+    collapsed = [...document.querySelectorAll("section.collapsed")].map(x => x.dataset.sec);
+    localStorage.setItem("collapsedSections", JSON.stringify(collapsed));
+  };
 });
 
 const es = new EventSource("/events");
