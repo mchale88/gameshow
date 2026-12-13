@@ -15,11 +15,11 @@
   .stage { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; padding: 4vh 4vw 5vh; }
 
   header { text-align: center; }
-  .title { font-size: 3vw; font-weight: 800; letter-spacing: .35em; text-transform: uppercase; opacity: .85; }
-  .contestant { font-size: 2.4vw; margin-top: 1.2vh; min-height: 1.3em; opacity: .75; }
+  .title { white-space: nowrap; font-size: 3vw; font-weight: 800; letter-spacing: .35em; text-transform: uppercase; opacity: .85; }
+  .contestant { white-space: nowrap; font-size: 2.4vw; margin-top: 1.2vh; min-height: 1.3em; opacity: .75; }
 
-  .center { display: flex; align-items: center; justify-content: center; text-align: center; }
-  .hero { font-weight: 900; text-transform: uppercase; line-height: 1.02; font-size: 8vw; }
+  .center { min-height: 0; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; text-align: center; }
+  .hero { max-width: 100%; overflow-wrap: normal; font-weight: 900; text-transform: uppercase; line-height: 1.02; font-size: 8vw; }
   .hero .names { display: block; color: var(--accent); text-shadow: 0 0 4vw rgba(255,45,85,.55); }
   .hero .wants { display: block; font-size: .62em; letter-spacing: .04em; }
   .hero.idle { font-size: 2.6vw; font-weight: 600; letter-spacing: .3em; opacity: .25; }
@@ -33,7 +33,9 @@
   .chair.on { transform: rotateY(180deg); }
   .face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden;
           border-radius: 1.6vw; display: flex; flex-direction: column; align-items: center; justify-content: center;
-          padding: 1vw; text-align: center; }
+          padding: 1vw; text-align: center; overflow: hidden; }
+  .face .nm { max-width: 100%; line-height: 1.05; }
+  .face .nm.squeeze { overflow-wrap: anywhere; }
   .back { background: linear-gradient(180deg, #1d1a2b, #0d0b16); border: .25vw solid #2d2840; }
   .back .nm { font-size: 2.3vw; font-weight: 700; color: #8a84a3; }
   .front { transform: rotateY(180deg);
@@ -150,9 +152,56 @@ function render(s, animate) {
   hero.querySelector(".wants").textContent = names.length === 1 ? "wants you!" : "want you!";
   // shrink a bit when many names
   const total = names.join("").length;
-  hero.style.fontSize = Math.max(3.5, Math.min(8, 90 / Math.max(total, 10))) + "vw";
+  hero.dataset.size = Math.max(3.5, Math.min(8, 90 / Math.max(total, 10)));
+  hero.style.fontSize = hero.dataset.size + "vw";
   if (animate) { void hero.offsetWidth; hero.classList.add("pop"); }
 }
+
+// ---------- shrink text until it fits its box (long judge names etc.) ----------
+const vw = x => innerWidth * x / 100;
+function fitText(el, box, maxPx, minPx, floorPx = minPx) {
+  // Shrink el until it fits box. Words are kept whole down to floorPx;
+  // below that a very long word may break across lines (down to minPx).
+  const fits = () => el.scrollWidth <= el.clientWidth + 1 && box.scrollWidth <= box.clientWidth + 1 &&
+                     box.scrollHeight <= box.clientHeight + 1;
+  const search = (lo, hi) => {
+    el.style.fontSize = hi + "px";
+    if (fits()) return true;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      el.style.fontSize = mid + "px";
+      if (fits()) lo = mid; else hi = mid;
+    }
+    el.style.fontSize = lo + "px";
+    return fits();
+  };
+  el.classList.remove("squeeze");
+  if (search(floorPx, maxPx)) return;
+  el.classList.add("squeeze");
+  search(minPx, maxPx);
+}
+function fitAll() {
+  if (!state) return;
+  fitText($("title"), $("title"), vw(3), vw(1));
+  fitText($("contestant"), $("contestant"), vw(2.4), vw(1));
+  document.querySelectorAll(".face").forEach(f => {
+    const nm = f.querySelector(".nm"), front = f.classList.contains("front");
+    fitText(nm, f, vw(front ? 2.8 : 2.3), vw(0.8), vw(1.4));
+  });
+  const hero = $("hero");
+  if (!hero.classList.contains("idle")) {
+    const wanted = parseFloat(hero.dataset.size) || 8;
+    fitText(hero, hero.parentElement, vw(wanted), vw(1.5), vw(2.5));
+  }
+}
+let fitPending = false;
+function scheduleFit() {
+  if (fitPending) return;
+  fitPending = true;
+  requestAnimationFrame(() => { fitPending = false; fitAll(); });
+}
+addEventListener("resize", scheduleFit);
+document.fonts?.ready.then(scheduleFit);
 
 function flash() {
   const f = $("flash");
@@ -169,6 +218,7 @@ function connect() {
     state = msg.state;
     const pressed = msg.type === "press";
     render(state, pressed);
+    fitAll();
     if (pressed) { flash(); boom(); }
   };
 }
