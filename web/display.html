@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stage display</title>
+<style>
+  :root { --accent: #ff2d55; --accent2: #ff9500; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; color: #fff; cursor: none;
+    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    background: radial-gradient(ellipse at 50% -10%, #3a1d5c 0%, #12081f 45%, #05040a 80%);
+  }
+  .stage { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; padding: 4vh 4vw 5vh; }
+
+  header { text-align: center; }
+  .title { font-size: 3vw; font-weight: 800; letter-spacing: .35em; text-transform: uppercase; opacity: .85; }
+  .contestant { font-size: 2.4vw; margin-top: 1.2vh; min-height: 1.3em; opacity: .75; }
+
+  .center { display: flex; align-items: center; justify-content: center; text-align: center; }
+  .hero { font-weight: 900; text-transform: uppercase; line-height: 1.02; font-size: 8vw; }
+  .hero .names { display: block; color: var(--accent); text-shadow: 0 0 4vw rgba(255,45,85,.55); }
+  .hero .wants { display: block; font-size: .62em; letter-spacing: .04em; }
+  .hero.idle { font-size: 2.6vw; font-weight: 600; letter-spacing: .3em; opacity: .25; }
+  .hero.pop { animation: pop .7s cubic-bezier(.2,.9,.3,1.4); }
+  @keyframes pop { 0% { transform: scale(.3); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+
+  /* "Chairs" that turn around when the judge presses */
+  .chairs { display: grid; grid-template-columns: repeat(var(--n, 4), 1fr); gap: 2vw; perspective: 1400px; }
+  .chair { height: 22vh; position: relative; transform-style: preserve-3d;
+           transition: transform 1s cubic-bezier(.25,.9,.3,1.15); }
+  .chair.on { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden;
+          border-radius: 1.6vw; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          padding: 1vw; text-align: center; }
+  .back { background: linear-gradient(180deg, #1d1a2b, #0d0b16); border: .25vw solid #2d2840; }
+  .back .nm { font-size: 2.3vw; font-weight: 700; color: #8a84a3; }
+  .front { transform: rotateY(180deg);
+           background: linear-gradient(150deg, var(--accent), #7a0a3a);
+           box-shadow: 0 0 5vh rgba(255,45,85,.7), inset 0 0 3vh rgba(255,255,255,.2); }
+  .front .nm { font-size: 2.8vw; font-weight: 900; text-transform: uppercase; }
+  .front .tag { font-size: 1.3vw; font-weight: 800; letter-spacing: .25em; margin-top: .6vh; opacity: .9; }
+
+  .flash { position: fixed; inset: 0; pointer-events: none; opacity: 0;
+           background: radial-gradient(circle, #fff 0%, var(--accent) 40%, transparent 75%); }
+  .flash.go { animation: flash .9s ease-out; }
+  @keyframes flash { 0% { opacity: .95; } 100% { opacity: 0; } }
+
+  .start { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;
+           background: rgba(0,0,0,.85); font-size: 2.2vw; cursor: pointer; z-index: 10; text-align: center; }
+  .start small { font-size: 1.2vw; opacity: .6; margin-top: 2vh; }
+  .conn { position: fixed; right: 1vw; bottom: 1vh; width: 12px; height: 12px; border-radius: 50%; background: #e33; opacity: 0; }
+  .conn.bad { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <header>
+    <div class="title" id="title"></div>
+    <div class="contestant" id="contestant"></div>
+  </header>
+  <div class="center"><div class="hero idle" id="hero">&nbsp;</div></div>
+  <div class="chairs" id="chairs"></div>
+</div>
+<div class="flash" id="flash"></div>
+<div class="conn" id="conn" title="Lost connection to server"></div>
+<div class="start" id="start">
+  Click to start the stage display
+  <small>(enables sound and fullscreen &middot; press F to toggle fullscreen)</small>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = null, audio = null;
+
+// ---------- sound: a big "boom" made with WebAudio, no files needed ----------
+function boom() {
+  if (!audio) return;
+  const t = audio.currentTime;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(160, t);
+  o.frequency.exponentialRampToValueAtTime(35, t + 0.8);
+  g.gain.setValueAtTime(1, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
+  o.connect(g).connect(audio.destination);
+  o.start(t); o.stop(t + 1.25);
+  // bright "whoosh" layer
+  const len = audio.sampleRate * 0.6, buf = audio.createBuffer(1, len, audio.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+  const n = audio.createBufferSource(), ng = audio.createGain(), f = audio.createBiquadFilter();
+  f.type = "highpass"; f.frequency.value = 1500; ng.gain.value = 0.35;
+  n.buffer = buf; n.connect(f).connect(ng).connect(audio.destination); n.start(t);
+}
+
+$("start").onclick = () => {
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  $("start").remove();
+};
+document.addEventListener("keydown", e => {
+  if (e.key === "f" || e.key === "F") {
+    document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  }
+});
+
+// ---------- rendering ----------
+function joinNames(names) {
+  if (names.length <= 1) return names.join("");
+  return names.slice(0, -1).join(", ") + " & " + names[names.length - 1];
+}
+
+function render(s, animate) {
+  $("title").textContent = s.title;
+  $("contestant").textContent = s.contestant;
+  document.title = s.title || "Stage display";
+
+  // chairs - build once per judge list, then just flip classes
+  const box = $("chairs");
+  box.style.setProperty("--n", s.judges.length);
+  const key = s.judges.map(j => j.id + ":" + j.name).join("|");
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.innerHTML = "";
+    for (const j of s.judges) {
+      const c = document.createElement("div");
+      c.className = "chair"; c.id = "chair" + j.id;
+      c.innerHTML = '<div class="face back"><div class="nm"></div></div>' +
+                    '<div class="face front"><div class="nm"></div><div class="tag">WANTS YOU</div></div>';
+      c.querySelectorAll(".nm").forEach(n => n.textContent = j.name);
+      box.appendChild(c);
+    }
+  }
+  for (const j of s.judges) $("chair" + j.id).classList.toggle("on", j.pressed);
+
+  // hero text: everyone who has pressed, in press order
+  const byId = Object.fromEntries(s.judges.map(j => [j.id, j.name]));
+  const names = s.presses.map(id => byId[id]).filter(Boolean);
+  const hero = $("hero");
+  if (!names.length) {
+    hero.className = "hero idle";
+    hero.style.fontSize = "";
+    hero.innerHTML = "&nbsp;";
+    return;
+  }
+  hero.className = "hero";
+  hero.innerHTML = '<span class="names"></span><span class="wants"></span>';
+  hero.querySelector(".names").textContent = joinNames(names);
+  hero.querySelector(".wants").textContent = names.length === 1 ? "wants you!" : "want you!";
+  // shrink a bit when many names
+  const total = names.join("").length;
+  hero.style.fontSize = Math.max(3.5, Math.min(8, 90 / Math.max(total, 10))) + "vw";
+  if (animate) { void hero.offsetWidth; hero.classList.add("pop"); }
+}
+
+function flash() {
+  const f = $("flash");
+  f.classList.remove("go"); void f.offsetWidth; f.classList.add("go");
+}
+
+// ---------- live connection ----------
+function connect() {
+  const es = new EventSource("/events");
+  es.onopen = () => $("conn").classList.remove("bad");
+  es.onerror = () => $("conn").classList.add("bad");   // EventSource retries by itself
+  es.onmessage = ev => {
+    const msg = JSON.parse(ev.data);
+    state = msg.state;
+    const pressed = msg.type === "press";
+    render(state, pressed);
+    if (pressed) { flash(); boom(); }
+  };
+}
+connect();
+</script>
+</body>
+</html>

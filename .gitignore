@@ -1,0 +1,5 @@
+# Show-specific data (judge names, contestant queue, results)
+config.json
+results.csv
+__pycache__/
+*.pyc

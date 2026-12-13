@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Show control</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, Arial, sans-serif; background: #14141b; color: #e8e8ee; }
+  main { max-width: 980px; margin: 0 auto; padding: 20px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #8b8b99; font-size: 13px; margin-bottom: 18px; }
+  .sub a { color: #8ab4ff; }
+  section { background: #1d1d27; border: 1px solid #2b2b38; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: #8b8b99; margin: 0 0 12px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input[type=text] { background: #0f0f15; color: #fff; border: 1px solid #343444; border-radius: 8px; padding: 9px 11px; font-size: 15px; }
+  button { border: 0; border-radius: 8px; padding: 10px 16px; font-size: 15px; font-weight: 600; cursor: pointer; background: #2e2e3d; color: #fff; }
+  button:hover { filter: brightness(1.2); }
+  .big { padding: 16px 26px; font-size: 18px; }
+  .primary { background: #2f6fed; }
+  .danger { background: #c0283f; }
+  .live-on { background: #1f9d55; }
+  .live-off { background: #8a6a12; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .judge { border-radius: 10px; padding: 14px; background: #262633; border: 2px solid transparent; }
+  .judge.pressed { border-color: #ff2d55; background: #3a1a26; }
+  .judge .nm { font-size: 18px; font-weight: 700; }
+  .judge .meta { font-size: 12px; color: #9a9aab; margin: 4px 0 10px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; background: #666; }
+  .dot.on { background: #2ecc71; box-shadow: 0 0 6px #2ecc71; }
+  table { border-collapse: collapse; }
+  td { padding: 4px 6px; }
+  .muted { color: #8b8b99; font-size: 13px; }
+  .badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: #ff2d55; margin-left: 6px; }
+  .now { font-size: 22px; margin-bottom: 12px; }
+  .now b { color: #ff6b88; }
+  textarea { flex: 1; min-width: 240px; background: #0f0f15; color: #fff; border: 1px solid #343444; border-radius: 8px;
+             padding: 9px 11px; font: 15px "Segoe UI", system-ui, sans-serif; resize: vertical; }
+  #queue { margin: 12px 0 0; padding-left: 28px; }
+  #queue li { padding: 6px 0; border-bottom: 1px solid #2b2b38; }
+  #queue li .qrow { display: flex; align-items: center; gap: 6px; }
+  #queue li .qn { flex: 1; font-size: 16px; }
+  #queue li:first-child .qn::after { content: "  ← up next"; color: #8ab4ff; font-size: 12px; }
+  #queue button { padding: 5px 10px; font-size: 13px; }
+  .hist td { border-bottom: 1px solid #2b2b38; padding: 6px 12px 6px 0; }
+  .hist .none { color: #777; }
+  .lgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 14px; margin-bottom: 14px; }
+  .lgrid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #9a9aab; }
+  .lgrid input, .lgrid select, .ltable input { background: #0f0f15; color: #fff; border: 1px solid #343444; border-radius: 8px; padding: 8px 10px; font-size: 15px; }
+  .ltable { width: 100%; }
+  .ltable td { padding: 5px 8px 5px 0; border-bottom: 1px solid #2b2b38; }
+  .ltable input { width: 80px; }
+  .ltable button { padding: 5px 12px; font-size: 13px; }
+  .lv { display: inline-block; min-width: 38px; text-align: center; border-radius: 6px; padding: 2px 6px; background: #2b2b38; font-variant-numeric: tabular-nums; }
+  .lv.on { background: #f5b301; color: #000; font-weight: 700; }
+  .err { color: #ff6b6b; }
+  #conn { font-size: 12px; padding: 3px 8px; border-radius: 99px; background: #c0283f; display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Show control <span id="conn">disconnected – retrying…</span></h1>
+  <div class="sub">Stage display: <a href="/" target="_blank" id="displink">/</a> &nbsp;·&nbsp; Keys: <b>1–9</b> test press, <b>Ctrl+Enter</b> next contestant</div>
+
+  <section>
+    <h2>Round</h2>
+    <div class="now">On stage: <b id="now">—</b></div>
+    <div class="row">
+      <button class="big" id="live">…</button>
+      <button class="big primary" id="next">▶ Next contestant</button>
+      <button id="reset" title="Clear all presses for this contestant (no result saved)">Clear presses</button>
+    </div>
+    <p class="muted" id="liveHelp"></p>
+  </section>
+
+  <section>
+    <h2>Contestant queue</h2>
+    <div class="row" style="align-items:flex-start">
+      <textarea id="addNames" rows="3" placeholder="Add contestants – one name per line (you can paste a whole list)"></textarea>
+      <button id="addBtn">Add to queue</button>
+    </div>
+    <ol id="queue"></ol>
+    <p class="muted" id="queueEmpty">The queue is empty. Add names above – <b>Next contestant</b> brings them on in order.</p>
+  </section>
+
+  <section>
+    <h2>Results so far <span class="muted" style="text-transform:none;letter-spacing:0">(also saved to results.csv)</span></h2>
+    <table id="history" class="hist"></table>
+    <p class="muted" id="histEmpty">No finished contestants yet.</p>
+  </section>
+
+  <section>
+    <h2>Judges &amp; buttons</h2>
+    <div class="grid" id="judges"></div>
+    <p class="muted">Click <b>Test press</b> to fire a judge without hardware. Click <b>Undo</b> if a judge pressed by accident.</p>
+  </section>
+
+  <section id="lightingSec">
+    <h2>Lighting desk (Art-Net / sACN)</h2>
+    <p class="muted" id="lightStatus"></p>
+    <div class="lgrid">
+      <label>Protocol<select id="l_protocol">
+        <option value="off">Off</option><option value="artnet">Art-Net</option>
+        <option value="sacn">sACN (E1.31)</option><option value="both">Art-Net + sACN</option></select></label>
+      <label>Send from network card<select id="l_interface"></select></label>
+      <label>“On” value (1–255)<input id="l_on_value" type="number" min="1" max="255"></label>
+      <label>Art-Net desk IP<input id="l_artnet_target" placeholder="empty = broadcast"></label>
+      <label>Art-Net universe (0 = first)<input id="l_artnet_universe" type="number" min="0" max="32767"></label>
+      <label>Pulse length (ms)<input id="l_pulse_ms" type="number" min="50" max="10000"></label>
+      <label>sACN desk IP<input id="l_sacn_target" placeholder="empty = multicast"></label>
+      <label>sACN universe (1–63999)<input id="l_sacn_universe" type="number" min="1" max="63999"></label>
+      <label>sACN priority (0–200)<input id="l_sacn_priority" type="number" min="0" max="200"></label>
+    </div>
+    <table class="ltable">
+      <thead><tr class="muted"><td>DMX ch.</td><td>Trigger</td><td>Type</td><td>Now</td><td></td></tr></thead>
+      <tbody id="lchannels"></tbody>
+    </table>
+    <div class="row" style="margin-top:10px">
+      <button class="primary" id="lsave">Save lighting</button>
+      <span class="muted" id="lsaved"></span>
+    </div>
+    <p class="muted">Channel 0 = not used. <b>Level</b> channels stay at the “on” value while true;
+      <b>pulse</b> channels go up for the pulse length. <b>Test</b> sends a pulse so you can patch the desk.</p>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <div class="row" style="margin-bottom:12px">
+      <label class="muted">Show title</label>
+      <input type="text" id="title" style="flex:1">
+    </div>
+    <table id="editor"></table>
+    <div class="row" style="margin-top:10px">
+      <button id="add">+ Add judge</button>
+      <button class="primary" id="save">Save settings</button>
+      <span class="muted" id="saved"></span>
+    </div>
+    <p class="muted">The ID must match <code>JUDGE_ID</code> in that judge's ESP32 firmware.</p>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = null, editorDirty = false;
+
+async function post(path, body = {}) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return r.json().catch(() => ({}));
+}
+
+function render(s) {
+  const live = $("live");
+  live.textContent = s.live ? "● LIVE – buttons armed" : "❚❚ PAUSED – buttons ignored";
+  live.className = "big " + (s.live ? "live-on" : "live-off");
+  $("liveHelp").textContent = s.live
+    ? "Judges' presses are being accepted. Pause between songs if you don't want stray presses."
+    : "Presses are ignored until you click LIVE.";
+  $("displink").href = "/"; $("displink").textContent = location.origin + "/";
+  $("now").textContent = s.contestant || "—";
+  $("next").textContent = s.queue.length ? "▶ Next: " + s.queue[0] : "▶ Finish contestant (queue empty)";
+  renderQueue(s.queue);
+  renderHistory(s.history);
+
+  const box = $("judges");
+  box.innerHTML = "";
+  for (const j of s.judges) {
+    const d = document.createElement("div");
+    d.className = "judge" + (j.pressed ? " pressed" : "");
+    d.innerHTML = `<div class="nm"></div>
+      <div class="meta"><span class="dot ${j.online ? "on" : ""}"></span>${j.online ? "button online" : "button offline"}
+      ${j.online && j.rssi != null ? ` · wifi ${j.rssi} dBm` : ""} · ID ${j.id}
+      ${j.online && /^\d+\.\d+\.\d+\.\d+$/.test(j.ip || "") ? ` · <a href="http://${j.ip}/" target="_blank" style="color:#8ab4ff">⚙ button settings</a>` : ""}</div>`;
+    d.querySelector(".nm").textContent = j.name;
+    if (j.pressed) d.querySelector(".nm").insertAdjacentHTML("beforeend", `<span class="badge">#${j.order} WANTS YOU</span>`);
+    const b = document.createElement("button");
+    b.textContent = j.pressed ? "Undo" : "Test press";
+    b.onclick = () => post(j.pressed ? "/api/unpress" : "/api/press", { judge: j.id });
+    d.appendChild(b);
+    box.appendChild(d);
+  }
+
+  if (!editorDirty) {
+    $("title").value = s.title;
+    buildEditor(s.judges);
+  }
+  renderLighting(s.lighting);
+}
+
+// ---------- lighting desk ----------
+let lightDirty = false, lightKeys = "";
+const LF = ["protocol", "interface", "artnet_target", "artnet_universe", "sacn_target",
+            "sacn_universe", "sacn_priority", "on_value", "pulse_ms"];
+function renderLighting(L) {
+  if (!L) return;
+  const st = $("lightStatus");
+  st.textContent = L.sending === "off" ? "Output is off." : `Sending ${L.sending} · ${L.packets} packets sent`;
+  if (L.error) st.insertAdjacentHTML("beforeend", ' · <span class="err"></span>'), st.querySelector(".err").textContent = L.error;
+  const keys = L.rows.map(r => r.key + r.label).join("|");
+  if (!lightDirty || keys !== lightKeys) {
+    lightKeys = keys;
+    const sel = $("l_interface");
+    sel.innerHTML = '<option value="">Automatic</option>';
+    const ifs = [...L.interfaces];
+    if (L.config.interface && !ifs.includes(L.config.interface)) ifs.push(L.config.interface);
+    for (const ip of ifs) sel.add(new Option(ip, ip));
+    for (const f of LF) $("l_" + f).value = L.config[f];
+    const tb = $("lchannels");
+    tb.innerHTML = "";
+    for (const r of L.rows) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td><input type="number" min="0" max="512"></td><td></td><td class="muted"></td>
+                      <td><span class="lv"></span></td><td><button>Test</button></td>`;
+      tr.querySelector("input").value = r.channel;
+      tr.querySelector("input").dataset.key = r.key;
+      tr.cells[1].textContent = r.label;
+      tr.cells[2].textContent = r.kind;
+      tr.querySelector(".lv").id = "lv_" + r.key;
+      tr.querySelector("button").onclick = () => post("/api/lighting/test", { key: r.key });
+      tb.appendChild(tr);
+    }
+  }
+  for (const r of L.rows) {
+    const c = $("lv_" + r.key);
+    if (c) { c.textContent = r.value; c.className = r.value ? "lv on" : "lv"; }
+  }
+}
+$("lightingSec").addEventListener("input", () => lightDirty = true);
+$("lightingSec").addEventListener("change", () => lightDirty = true);
+$("lsave").onclick = async () => {
+  const body = {};
+  for (const f of LF) body[f] = $("l_" + f).value;
+  body.channels = {};
+  document.querySelectorAll("#lchannels input").forEach(i => body.channels[i.dataset.key] = +i.value || 0);
+  const r = await post("/api/lighting", body);
+  lightDirty = false;
+  $("lsaved").textContent = r.ok ? "Saved ✓" : "Error: " + (r.error || "?");
+  setTimeout(() => $("lsaved").textContent = "", 2500);
+};
+
+function buildEditor(judges) {
+  const t = $("editor");
+  t.innerHTML = '<tr class="muted"><td>ID</td><td>Name on screen</td><td></td></tr>';
+  for (const j of judges) addRow(j.id, j.name);
+}
+function addRow(id, name) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input type="text" class="jid" style="width:60px"></td>
+                  <td><input type="text" class="jname" style="width:280px"></td>
+                  <td><button class="rm">✕</button></td>`;
+  tr.querySelector(".jid").value = id;
+  tr.querySelector(".jname").value = name;
+  tr.querySelector(".rm").onclick = () => { tr.remove(); editorDirty = true; };
+  $("editor").appendChild(tr);
+}
+$("editor").addEventListener("input", () => editorDirty = true);
+$("title").addEventListener("input", () => editorDirty = true);
+$("add").onclick = () => {
+  const ids = [...document.querySelectorAll(".jid")].map(i => +i.value || 0);
+  const next = Math.max(0, ...ids) + 1;
+  addRow(next, "Judge " + next); editorDirty = true;
+};
+$("save").onclick = async () => {
+  const judges = [...$("editor").querySelectorAll("tr")].filter(tr => tr.querySelector(".jid"))
+    .map(tr => ({ id: parseInt(tr.querySelector(".jid").value), name: tr.querySelector(".jname").value.trim() }))
+    .filter(j => j.id > 0);
+  await post("/api/settings", { title: $("title").value, judges });
+  editorDirty = false;
+  $("saved").textContent = "Saved ✓";
+  setTimeout(() => $("saved").textContent = "", 2000);
+};
+
+// ---------- contestant queue ----------
+function renderQueue(q) {
+  const ol = $("queue");
+  ol.innerHTML = "";
+  $("queueEmpty").style.display = q.length ? "none" : "";
+  q.forEach((name, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<div class="qrow"><span class="qn"></span>
+      <button data-a="now" title="Finish current contestant and bring this one on now">Bring on now</button>
+      <button data-a="up" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
+      <button data-a="down" title="Move down" ${i === q.length - 1 ? "disabled" : ""}>↓</button>
+      <button data-a="rm" title="Remove">✕</button></div>`;
+    li.querySelector(".qn").textContent = name;
+    li.querySelectorAll("button").forEach(b => b.onclick = () => queueAction(b.dataset.a, i));
+    ol.appendChild(li);
+  });
+}
+function queueAction(a, i) {
+  const q = [...state.queue];
+  if (a === "now") return post("/api/next", { name: q[i] });
+  if (a === "up" && i > 0) [q[i - 1], q[i]] = [q[i], q[i - 1]];
+  if (a === "down" && i < q.length - 1) [q[i + 1], q[i]] = [q[i], q[i + 1]];
+  if (a === "rm") q.splice(i, 1);
+  post("/api/queue", { queue: q });
+}
+$("addBtn").onclick = () => {
+  const names = $("addNames").value.split("\n").map(n => n.trim()).filter(Boolean);
+  if (!names.length) return;
+  post("/api/queue", { queue: [...state.queue, ...names] });
+  $("addNames").value = "";
+};
+function renderHistory(h) {
+  const t = $("history");
+  t.innerHTML = "";
+  $("histEmpty").style.display = h.length ? "none" : "";
+  for (const r of [...h].reverse()) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td class="muted"></td><td><b></b></td><td></td>`;
+    tr.cells[0].textContent = r.time;
+    tr.cells[1].firstChild.textContent = r.name;
+    if (r.judges.length) tr.cells[2].textContent = r.judges.join(", ");
+    else { tr.cells[2].textContent = "no judge pressed"; tr.cells[2].className = "none"; }
+    t.appendChild(tr);
+  }
+}
+
+$("live").onclick = () => post("/api/live", { live: !state.live });
+$("next").onclick = () => post("/api/next");
+$("reset").onclick = () => { if (confirm("Clear all presses for this contestant?")) post("/api/reset"); };
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey && e.key === "Enter") { $("next").click(); return; }
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+  if (/^[1-9]$/.test(e.key)) post("/api/press", { judge: +e.key });
+});
+
+const es = new EventSource("/events");
+es.onopen = () => $("conn").style.display = "none";
+es.onerror = () => $("conn").style.display = "inline";
+es.onmessage = ev => { state = JSON.parse(ev.data).state; render(state); };
+</script>
+</body>
+</html>
