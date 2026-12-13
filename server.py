@@ -47,6 +47,7 @@ DEFAULT_CONFIG = {
     "only_accept_when_live": True,
     "queue": [],
     "songs": {},
+    "music_output": "control",   # where songs play: "control" panel or "stage" display
     "judges": [
         {"id": 1, "name": "Judge 1"},
         {"id": 2, "name": "Judge 2"},
@@ -119,6 +120,7 @@ class Show:
                 "queue": list(self.queue),
                 "history": list(self.history[-100:]),
                 "lighting": self._lighting_snapshot(),
+                "music_output": self.cfg.get("music_output", "control"),
                 "songs": {n: {"title": v["title"], "url": "/media/" + v["file"]}
                           for n, v in self.cfg.get("songs", {}).items()},
                 "judges": [
@@ -145,6 +147,16 @@ class Show:
     def unsubscribe(self, q):
         with self.lock:
             self.clients.discard(q)
+
+    def send_event(self, kind, **data):
+        """A small message without the full state (music commands / player status)."""
+        msg = json.dumps({"type": kind, **data})
+        with self.lock:
+            for q in list(self.clients):
+                try:
+                    q.put_nowait(msg)
+                except queue.Full:
+                    self.clients.discard(q)
 
     def broadcast(self, kind="state", **extra):
         msg = json.dumps({"type": kind, "state": self.snapshot(), **extra})
@@ -286,6 +298,16 @@ class Show:
             if old and old["file"] != fname:
                 self._drop_file(old["file"])
         log(f"song for {name}: {filename} ({len(data) // 1024} KB)")
+        self.broadcast()
+
+    def set_music_output(self, where):
+        if where not in ("control", "stage"):
+            raise ValueError("music output must be 'control' or 'stage'")
+        with self.lock:
+            self.cfg["music_output"] = where
+            self._save()
+        log(f"music plays on: {where}")
+        self.send_event("music", action="stop")      # silence the old place
         self.broadcast()
 
     def remove_song(self, name):
@@ -551,6 +573,16 @@ class Handler(BaseHTTPRequestHandler):
                 SHOW.set_live(data.get("live") in (True, 1, "1", "true", "on"))
             elif path == "/api/contestant":
                 SHOW.set_contestant(str(data.get("name", ""))[:60])
+            elif path == "/api/music/output":
+                SHOW.set_music_output(str(data.get("output")))
+            elif path == "/api/music/cmd":       # control panel -> stage display
+                cmd = {k: data[k] for k in ("action", "value", "url", "volume") if k in data}
+                if cmd.get("action") not in ("play", "pause", "stop", "fade", "seek", "volume"):
+                    raise ValueError("unknown music action")
+                SHOW.send_event("music", **cmd)
+            elif path == "/api/music/status":    # stage display -> control panel
+                st = {k: data.get(k) for k in ("url", "paused", "time", "duration", "volume", "error", "ready")}
+                SHOW.send_event("musicstatus", status=st)
             elif path == "/api/song/remove":
                 SHOW.remove_song(str(data["name"]))
             elif path == "/api/settings":

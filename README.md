@@ -88,9 +88,18 @@ The **Music** section plays the song of the contestant on stage: Play/Pause
 * **Start the song when the contestant comes on**: plays as soon as you click Next.
 * **Fade out the music on "Next contestant"** (on by default).
 
-The music plays **from the browser running the control panel**, so plug that
-computer's sound output into the PA. Songs are stored in the `media/` folder
-next to `server.py` and linked by contestant name in `config.json`.
+**Play music on** chooses where the sound comes out:
+
+* **this control panel**: plug the operator's computer into the PA.
+* **the stage display**: plug the stage computer into the PA. Click the stage
+  display once after opening it (browsers block sound until you do). The
+  control panel still has all the buttons, shows the playing time, and warns you
+  if no stage display is answering. If you run several stage screens, add
+  `?music=off` to the address of the extra ones (`http://‹server›:8765/?music=off`)
+  so only one plays.
+
+Songs are stored in the `media/` folder next to `server.py` and linked by
+contestant name in `config.json`.
 
 ## Lighting desk triggers (Art-Net / sACN)
 

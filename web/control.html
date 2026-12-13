@@ -78,6 +78,9 @@
   #queue li .qsong { font-size: 12px; color: #ffd166; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #queue li.drop { background: #22304d; }
   .upmsg { font-size: 13px; color: #8ab4ff; }
+  .msel { background: #0f0f15; color: #fff; border: 1px solid #343444; border-radius: 8px; padding: 7px 9px; font-size: 14px; margin-left: 6px; }
+  .mwhere { font-size: 13px; color: #9a9aab; }
+  .mwhere.warn { color: #ffb347; }
   #conn { font-size: 12px; padding: 3px 8px; border-radius: 99px; background: #c0283f; display: none; }
 </style>
 </head>
@@ -101,6 +104,14 @@
 
   <section data-sec="music">
     <h2>Music</h2>
+    <div class="row" style="margin-bottom:10px">
+      <label class="muted">Play music on
+        <select id="musicOut" class="msel">
+          <option value="control">this control panel</option>
+          <option value="stage">the stage display</option>
+        </select></label>
+      <span class="mwhere" id="mwhere"></span>
+    </div>
     <div class="song" id="songLine">—</div>
     <audio id="player" preload="auto"></audio>
     <div class="row">
@@ -120,7 +131,9 @@
       <label><input type="checkbox" id="optAuto"> Start the song when the contestant comes on</label>
       <label><input type="checkbox" id="optFade" checked> Fade out the music on “Next contestant”</label>
     </div>
-    <p class="muted">Music plays from this browser – connect this computer's sound output to the PA.
+    <p class="muted"><b>This control panel</b>: connect this computer's sound output to the PA.
+      <b>The stage display</b>: connect the stage computer's sound to the PA, and click the stage display once
+      to start it (browsers block sound until then).
       Add songs for queued contestants with <b>♪ Song</b> on their row, or drop a file onto the row.</p>
     <input type="file" id="songFile" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac" style="display:none">
   </section>
@@ -392,19 +405,55 @@ document.addEventListener("keydown", e => {
 });
 
 // ---------- music player ----------
+// Plays either here (<audio id="player">) or on the stage display (commands via the server).
 const player = $("player");
-let loadedFor = null, loadedUrl = null, fadeTimer = null, uploadFor = null;
-const fmt = t => isFinite(t) ? Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0") : "0:00";
+let loadedFor = null, loadedUrl = null, fadeTimer = null, uploadFor = null, autoNext = false, seeking = false;
+let lastMode = null, remote = { paused: true, time: 0, duration: null, url: null, error: null, ready: false }, remoteAt = 0;
+const fmt = t => isFinite(t) && t != null ? Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0") : "0:00";
+const stageMode = () => !!state && state.music_output === "stage";
+const vol = () => $("vol").value / 100;
+const cmd = (action, extra = {}) => post("/api/music/cmd", { action, volume: vol(), ...extra });
+const remoteTime = () => remote.paused ? remote.time : remote.time + (Date.now() - remoteAt) / 1000;
+
+const out = {
+  paused: () => stageMode() ? remote.paused : player.paused,
+  time: () => stageMode() ? remoteTime() : player.currentTime,
+  duration: () => stageMode() ? remote.duration : player.duration,
+  play() {
+    if (stageMode()) return cmd("play", { url: loadedUrl });
+    player.volume = vol();
+    player.play().catch(e => $("upmsg").textContent = "Can't play: " + e.message);
+  },
+  pause() { stageMode() ? cmd("pause") : player.pause(); },
+  stop() { if (stageMode()) return cmd("stop"); player.pause(); player.currentTime = 0; player.volume = vol(); },
+  seek(t) { stageMode() ? cmd("seek", { value: t }) : (player.currentTime = t); },
+  fade(ms) {
+    if (!stageMode()) return localFade(ms);
+    if (remote.paused) return Promise.resolve();
+    cmd("fade", { value: ms });
+    return new Promise(done => setTimeout(done, ms + 150));
+  },
+};
+
 for (const id of ["optAuto", "optFade"]) {
   const saved = localStorage.getItem(id);
   if (saved !== null) $(id).checked = saved === "1";
   $(id).onchange = () => localStorage.setItem(id, $(id).checked ? "1" : "0");
 }
 $("vol").value = localStorage.getItem("volume") ?? 100;
-player.volume = $("vol").value / 100;
-$("vol").oninput = () => { cancelFade(); player.volume = $("vol").value / 100; localStorage.setItem("volume", $("vol").value); };
+player.volume = vol();
+let volSent = 0;
+$("vol").oninput = () => {
+  localStorage.setItem("volume", $("vol").value);
+  if (!stageMode()) { cancelFade(); player.volume = vol(); }
+  else if (Date.now() - volSent > 100) { volSent = Date.now(); cmd("volume"); }
+};
+$("vol").onchange = () => stageMode() && cmd("volume");
+$("musicOut").onchange = () => post("/api/music/output", { output: $("musicOut").value });
 
 function renderMusic(s) {
+  const mode = s.music_output || "control";
+  $("musicOut").value = mode;
   const who = s.contestant, song = who ? s.songs[who] : null;
   const line = $("songLine");
   line.textContent = "";
@@ -414,40 +463,52 @@ function renderMusic(s) {
   $("pupload").textContent = who ? (song ? "Replace song…" : `Upload song for ${who}…`) : "Upload song (bring a contestant on first)";
   $("pupload").disabled = !who;
   $("premove").style.display = song ? "" : "none";
+
   const url = song ? song.url : null;
-  if (url !== loadedUrl) {
+  const modeChanged = mode !== lastMode;
+  if (modeChanged) { lastMode = mode; cancelFade(); player.pause(); }
+  if (url !== loadedUrl || modeChanged) {
     const newPerson = who !== loadedFor;
     loadedFor = who; loadedUrl = url;
-    cancelFade();
-    player.pause();
-    if (url) { player.src = url; player.load(); } else { player.removeAttribute("src"); player.load(); }
-    player.volume = $("vol").value / 100;
-    if (url && newPerson && $("optAuto").checked && autoNext) player.play().catch(() => {});
+    cancelFade(); player.pause();
+    // the local <audio> only holds a song in control-panel mode; the stage display loads its own
+    if (url && mode === "control") { player.src = url; player.load(); }
+    else { player.removeAttribute("src"); player.load(); }
+    player.volume = vol();
+    if (url && newPerson && autoNext && $("optAuto").checked) out.play();
   }
   autoNext = false;
   updatePlayer();
 }
 function updatePlayer() {
-  const has = !!loadedUrl;
+  const has = !!loadedUrl, paused = out.paused(), dur = out.duration(), t = Math.min(out.time() || 0, dur || Infinity);
   ["pplay", "pstop", "pfade", "seek"].forEach(id => $(id).disabled = !has);
-  $("pplay").textContent = player.paused ? "▶ Play" : "❚❚ Pause";
-  $("pplay").className = "big " + (player.paused ? "primary" : "playing");
-  $("ptime").textContent = fmt(player.currentTime) + " / " + fmt(player.duration);
-  if (!seeking) $("seek").value = player.duration ? player.currentTime / player.duration * 1000 : 0;
+  $("pplay").textContent = paused ? "▶ Play" : "❚❚ Pause";
+  $("pplay").className = "big " + (paused ? "primary" : "playing");
+  if (!seeking) {
+    $("ptime").textContent = fmt(t) + " / " + fmt(dur);
+    $("seek").value = dur ? t / dur * 1000 : 0;
+  }
+  const w = $("mwhere");
+  if (!stageMode()) { w.textContent = "🔈 Sound comes out of this computer."; w.className = "mwhere"; return; }
+  let txt = "🔈 Sound comes out of the stage display's computer.", warn = false;
+  if (Date.now() - remoteAt > 9000) { txt = "⚠ No stage display is answering – open it and click it once."; warn = true; }
+  else if (remote.error) { txt = "⚠ " + remote.error; warn = true; }
+  else if (!remote.ready) { txt = "⚠ Click the stage display once, or the browser may block its sound."; warn = true; }
+  w.textContent = txt; w.className = "mwhere" + (warn ? " warn" : "");
 }
 ["play", "pause", "timeupdate", "loadedmetadata", "ended", "emptied"].forEach(ev => player.addEventListener(ev, updatePlayer));
-let seeking = false;
-$("seek").oninput = () => { seeking = true; $("ptime").textContent = fmt($("seek").value / 1000 * player.duration) + " / " + fmt(player.duration); };
-$("seek").onchange = () => { if (player.duration) player.currentTime = $("seek").value / 1000 * player.duration; seeking = false; };
+setInterval(() => { if (state && stageMode()) updatePlayer(); }, 250);
+$("seek").oninput = () => { seeking = true; $("ptime").textContent = fmt($("seek").value / 1000 * out.duration()) + " / " + fmt(out.duration()); };
+$("seek").onchange = () => { const d = out.duration(); if (d) out.seek($("seek").value / 1000 * d); seeking = false; };
 $("pplay").onclick = () => {
   if (!loadedUrl) return;
   cancelFade();
-  if (player.paused) { player.volume = $("vol").value / 100; player.play().catch(e => $("upmsg").textContent = "Can't play: " + e.message); }
-  else player.pause();
+  out.paused() ? out.play() : out.pause();
 };
-$("pstop").onclick = () => { cancelFade(); player.pause(); player.currentTime = 0; player.volume = $("vol").value / 100; };
-function cancelFade() { if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; } }
-function fadeOut(ms = 3000) {
+$("pstop").onclick = () => { cancelFade(); out.stop(); };
+function cancelFade() { if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; player.volume = vol(); } }
+function localFade(ms) {
   return new Promise(done => {
     cancelFade();
     if (player.paused) return done();
@@ -455,15 +516,14 @@ function fadeOut(ms = 3000) {
     fadeTimer = setInterval(() => {
       const k = Math.min(1, (performance.now() - t0) / ms);
       player.volume = from * (1 - k);
-      if (k >= 1) { cancelFade(); player.pause(); player.currentTime = 0; player.volume = $("vol").value / 100; done(); }
+      if (k >= 1) { cancelFade(); player.pause(); player.currentTime = 0; done(); }
     }, 50);
   });
 }
-$("pfade").onclick = () => fadeOut(3000);
+$("pfade").onclick = () => out.fade(3000);
 
-let autoNext = false;
 async function nextContestant(name) {
-  if ($("optFade").checked && !player.paused) await fadeOut(1500);
+  if ($("optFade").checked && !out.paused()) await out.fade(1500);
   autoNext = true;
   post("/api/next", name ? { name } : {});
 }
@@ -510,7 +570,12 @@ document.querySelectorAll("section[data-sec]").forEach(sec => {
 const es = new EventSource("/events");
 es.onopen = () => $("conn").style.display = "none";
 es.onerror = () => $("conn").style.display = "inline";
-es.onmessage = ev => { state = JSON.parse(ev.data).state; render(state); };
+es.onmessage = ev => {
+  const msg = JSON.parse(ev.data);
+  if (msg.type === "musicstatus") { remote = msg.status; remoteAt = Date.now(); return state && updatePlayer(); }
+  if (!msg.state) return;            // e.g. music commands meant for the stage display
+  state = msg.state; render(state);
+};
 </script>
 </body>
 </html>

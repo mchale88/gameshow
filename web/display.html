@@ -100,6 +100,8 @@ $("start").onclick = () => {
   audio = new (window.AudioContext || window.webkitAudioContext)();
   document.documentElement.requestFullscreen?.().catch(() => {});
   $("start").remove();
+  started = true;
+  reportMusic();
 };
 document.addEventListener("keydown", e => {
   if (e.key === "f" || e.key === "F") {
@@ -208,6 +210,69 @@ function flash() {
   f.classList.remove("go"); void f.offsetWidth; f.classList.add("go");
 }
 
+// ---------- background music (when the control panel says "play on stage") ----------
+// Add ?music=off to the address of extra stage screens so only one plays the music.
+const musicOff = new URLSearchParams(location.search).get("music") === "off";
+const song = new Audio();
+song.preload = "auto";
+let started = false, songUrl = null, baseVol = 1, fadeT = null, musicErr = null;
+const onStage = () => !musicOff && state && state.music_output === "stage";
+
+function loadSong(url) {
+  stopFade();
+  song.pause();
+  songUrl = url; musicErr = null;
+  if (url) { song.src = url; song.load(); } else { song.removeAttribute("src"); song.load(); }
+}
+function syncSong(s) {            // follow the contestant on stage
+  if (!onStage()) { if (!song.paused) song.pause(); return; }
+  const x = s.contestant && s.songs[s.contestant];
+  const url = x ? x.url : null;
+  if (url !== songUrl) { loadSong(url); reportMusic(); }
+}
+function stopFade() { if (fadeT) { clearInterval(fadeT); fadeT = null; song.volume = baseVol; } }
+function fadeSong(ms) {
+  stopFade();
+  if (song.paused) return;
+  const t0 = performance.now();
+  fadeT = setInterval(() => {
+    const k = Math.min(1, (performance.now() - t0) / ms);
+    song.volume = baseVol * (1 - k);
+    if (k >= 1) { stopFade(); song.pause(); song.currentTime = 0; reportMusic(); }
+  }, 50);
+}
+function handleMusic(m) {
+  if (m.action === "stop" || !onStage()) { stopFade(); song.pause(); if (song.src) song.currentTime = 0; if (!onStage()) return; }
+  if (m.volume != null) { baseVol = Math.max(0, Math.min(1, +m.volume)); if (!fadeT) song.volume = baseVol; }
+  switch (m.action) {
+    case "play":
+      if (m.url && m.url !== songUrl) loadSong(m.url);
+      stopFade();
+      song.play().then(() => { musicErr = null; reportMusic(); }).catch(e => {
+        musicErr = started ? "Stage display can't play: " + e.message
+                           : "Click the stage display once to allow sound";
+        reportMusic();
+      });
+      break;
+    case "pause": stopFade(); song.pause(); break;
+    case "fade": fadeSong(+m.value || 3000); break;
+    case "seek": if (isFinite(+m.value)) song.currentTime = +m.value; break;
+  }
+  reportMusic();
+}
+let lastReport = 0;
+function reportMusic() {
+  if (!onStage()) return;
+  lastReport = Date.now();
+  fetch("/api/music/status", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url: songUrl, paused: song.paused, time: song.currentTime,
+                           duration: isFinite(song.duration) ? song.duration : null,
+                           volume: baseVol, error: musicErr, ready: started }) }).catch(() => {});
+}
+["play", "pause", "ended", "loadedmetadata", "seeked"].forEach(ev => song.addEventListener(ev, reportMusic));
+song.addEventListener("error", () => { if (songUrl) { musicErr = "Stage display couldn't load the song"; reportMusic(); } });
+setInterval(() => { if (Date.now() - lastReport > (song.paused ? 4000 : 500)) reportMusic(); }, 250);
+
 // ---------- live connection ----------
 function connect() {
   const es = new EventSource("/events");
@@ -215,7 +280,10 @@ function connect() {
   es.onerror = () => $("conn").classList.add("bad");   // EventSource retries by itself
   es.onmessage = ev => {
     const msg = JSON.parse(ev.data);
+    if (msg.type === "music") return handleMusic(msg);
+    if (!msg.state) return;
     state = msg.state;
+    syncSong(state);
     const pressed = msg.type === "press";
     render(state, pressed);
     fitAll();
