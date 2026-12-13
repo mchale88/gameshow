@@ -74,6 +74,24 @@ simulate a real button (same network protocol as the ESP32):
 python fake_button.py 2
 ```
 
+## Background songs
+
+Each contestant can have their own song (mp3, m4a, wav, ogg, flac…):
+
+* In **Contestant queue**, click **♪ Song** on a row, or drag a file onto the row.
+* For whoever is on stage, use **Upload song…** in the **Music** section, or drop a
+  file onto that section.
+
+The **Music** section plays the song of the contestant on stage: Play/Pause
+(key `P`), Stop, **Fade out** (3 s), a seek bar and volume. Options:
+
+* **Start the song when the contestant comes on**: plays as soon as you click Next.
+* **Fade out the music on "Next contestant"** (on by default).
+
+The music plays **from the browser running the control panel**, so plug that
+computer's sound output into the PA. Songs are stored in the `media/` folder
+next to `server.py` and linked by contestant name in `config.json`.
+
 ## Lighting desk triggers (Art-Net / sACN)
 
 The server can drive one DMX universe so the lighting desk reacts to the show —

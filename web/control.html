@@ -65,13 +65,26 @@
   .lv { display: inline-block; min-width: 38px; text-align: center; border-radius: 6px; padding: 2px 6px; background: #2b2b38; font-variant-numeric: tabular-nums; }
   .lv.on { background: #f5b301; color: #000; font-weight: 700; }
   .err { color: #ff6b6b; }
+  /* music player */
+  .song { font-size: 16px; margin-bottom: 12px; overflow-wrap: anywhere; }
+  .song b { color: #ffd166; }
+  .ptime { font-variant-numeric: tabular-nums; color: #9a9aab; font-size: 14px; min-width: 110px; }
+  input[type=range] { accent-color: #2f6fed; }
+  #seek { flex: 1; min-width: 160px; }
+  #vol { width: 110px; }
+  .playing { background: #1f9d55; }
+  .opts { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: #9a9aab; }
+  .opts label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  #queue li .qsong { font-size: 12px; color: #ffd166; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #queue li.drop { background: #22304d; }
+  .upmsg { font-size: 13px; color: #8ab4ff; }
   #conn { font-size: 12px; padding: 3px 8px; border-radius: 99px; background: #c0283f; display: none; }
 </style>
 </head>
 <body>
 <main>
   <h1>Show control <span id="conn">disconnected – retrying…</span></h1>
-  <div class="sub">Stage display: <a href="/" target="_blank" id="displink">/</a> &nbsp;·&nbsp; Keys: <b>1–9</b> test press, <b>Ctrl+Enter</b> next contestant</div>
+  <div class="sub">Stage display: <a href="/" target="_blank" id="displink">/</a> &nbsp;·&nbsp; Keys: <b>1–9</b> test press, <b>Ctrl+Enter</b> next contestant, <b>P</b> play / pause music</div>
 
   <div class="layout">
   <div>
@@ -84,6 +97,32 @@
       <button id="reset" title="Clear all presses for this contestant (no result saved)">Clear presses</button>
     </div>
     <p class="muted" id="liveHelp"></p>
+  </section>
+
+  <section data-sec="music">
+    <h2>Music</h2>
+    <div class="song" id="songLine">—</div>
+    <audio id="player" preload="auto"></audio>
+    <div class="row">
+      <button class="big" id="pplay" title="Play / pause (key P)">▶ Play</button>
+      <button id="pstop" title="Stop and go back to the start">■ Stop</button>
+      <button id="pfade" title="Fade out over 3 seconds, then stop">Fade out</button>
+      <input type="range" id="seek" min="0" max="1000" value="0">
+      <span class="ptime" id="ptime">0:00 / 0:00</span>
+      <label class="muted" title="Volume">🔊 <input type="range" id="vol" min="0" max="100" value="100"></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="pupload">Upload song for the contestant on stage…</button>
+      <button id="premove" class="danger" style="display:none">Remove song</button>
+      <span class="upmsg" id="upmsg"></span>
+    </div>
+    <div class="opts">
+      <label><input type="checkbox" id="optAuto"> Start the song when the contestant comes on</label>
+      <label><input type="checkbox" id="optFade" checked> Fade out the music on “Next contestant”</label>
+    </div>
+    <p class="muted">Music plays from this browser – connect this computer's sound output to the PA.
+      Add songs for queued contestants with <b>♪ Song</b> on their row, or drop a file onto the row.</p>
+    <input type="file" id="songFile" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac" style="display:none">
   </section>
 
   <section data-sec="judges">
@@ -201,6 +240,7 @@ function render(s) {
     buildEditor(s.judges);
   }
   renderLighting(s.lighting);
+  renderMusic(s);
 }
 
 // ---------- lighting desk ----------
@@ -293,19 +333,28 @@ function renderQueue(q) {
   $("queueEmpty").style.display = q.length ? "none" : "";
   q.forEach((name, i) => {
     const li = document.createElement("li");
+    const song = state.songs[name];
     li.innerHTML = `<div class="qrow"><span class="qn"></span>
+      ${song ? `<span class="qsong"></span><button data-a="nosong" title="Remove song">✕♪</button>` : ""}
+      <button data-a="song" title="Upload a background song (or drop a file on this row)">${song ? "♪ Change" : "♪ Song"}</button>
       <button data-a="now" title="Finish current contestant and bring this one on now">Bring on now</button>
       <button data-a="up" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
       <button data-a="down" title="Move down" ${i === q.length - 1 ? "disabled" : ""}>↓</button>
       <button data-a="rm" title="Remove">✕</button></div>`;
     li.querySelector(".qn").textContent = name;
+    if (song) { li.querySelector(".qsong").textContent = "♪ " + song.title; li.querySelector(".qsong").title = song.title; }
+    li.ondragover = e => { e.preventDefault(); li.classList.add("drop"); };
+    li.ondragleave = () => li.classList.remove("drop");
+    li.ondrop = e => { e.preventDefault(); li.classList.remove("drop"); if (e.dataTransfer.files[0]) uploadSong(name, e.dataTransfer.files[0]); };
     li.querySelectorAll("button").forEach(b => b.onclick = () => queueAction(b.dataset.a, i));
     ol.appendChild(li);
   });
 }
 function queueAction(a, i) {
   const q = [...state.queue];
-  if (a === "now") return post("/api/next", { name: q[i] });
+  if (a === "now") return nextContestant(q[i]);
+  if (a === "song") return pickSong(q[i]);
+  if (a === "nosong") return confirm(`Remove the song for ${q[i]}?`) && post("/api/song/remove", { name: q[i] });
   if (a === "up" && i > 0) [q[i - 1], q[i]] = [q[i], q[i - 1]];
   if (a === "down" && i < q.length - 1) [q[i + 1], q[i]] = [q[i], q[i + 1]];
   if (a === "rm") q.splice(i, 1);
@@ -333,13 +382,114 @@ function renderHistory(h) {
 }
 
 $("live").onclick = () => post("/api/live", { live: !state.live });
-$("next").onclick = () => post("/api/next");
+$("next").onclick = () => nextContestant();
 $("reset").onclick = () => { if (confirm("Clear all presses for this contestant?")) post("/api/reset"); };
 document.addEventListener("keydown", e => {
   if (e.ctrlKey && e.key === "Enter") { $("next").click(); return; }
-  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) && e.target.type !== "range" && e.target.type !== "checkbox") return;
+  if (e.key === "p" || e.key === "P") { $("pplay").click(); return; }
   if (/^[1-9]$/.test(e.key)) post("/api/press", { judge: +e.key });
 });
+
+// ---------- music player ----------
+const player = $("player");
+let loadedFor = null, loadedUrl = null, fadeTimer = null, uploadFor = null;
+const fmt = t => isFinite(t) ? Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0") : "0:00";
+for (const id of ["optAuto", "optFade"]) {
+  const saved = localStorage.getItem(id);
+  if (saved !== null) $(id).checked = saved === "1";
+  $(id).onchange = () => localStorage.setItem(id, $(id).checked ? "1" : "0");
+}
+$("vol").value = localStorage.getItem("volume") ?? 100;
+player.volume = $("vol").value / 100;
+$("vol").oninput = () => { cancelFade(); player.volume = $("vol").value / 100; localStorage.setItem("volume", $("vol").value); };
+
+function renderMusic(s) {
+  const who = s.contestant, song = who ? s.songs[who] : null;
+  const line = $("songLine");
+  line.textContent = "";
+  if (!who) line.textContent = "No contestant on stage.";
+  else if (!song) line.append(`No song for `, Object.assign(document.createElement("b"), { textContent: who }), ` yet.`);
+  else line.append(`♪ `, Object.assign(document.createElement("b"), { textContent: song.title }), `  —  for ${who}`);
+  $("pupload").textContent = who ? (song ? "Replace song…" : `Upload song for ${who}…`) : "Upload song (bring a contestant on first)";
+  $("pupload").disabled = !who;
+  $("premove").style.display = song ? "" : "none";
+  const url = song ? song.url : null;
+  if (url !== loadedUrl) {
+    const newPerson = who !== loadedFor;
+    loadedFor = who; loadedUrl = url;
+    cancelFade();
+    player.pause();
+    if (url) { player.src = url; player.load(); } else { player.removeAttribute("src"); player.load(); }
+    player.volume = $("vol").value / 100;
+    if (url && newPerson && $("optAuto").checked && autoNext) player.play().catch(() => {});
+  }
+  autoNext = false;
+  updatePlayer();
+}
+function updatePlayer() {
+  const has = !!loadedUrl;
+  ["pplay", "pstop", "pfade", "seek"].forEach(id => $(id).disabled = !has);
+  $("pplay").textContent = player.paused ? "▶ Play" : "❚❚ Pause";
+  $("pplay").className = "big " + (player.paused ? "primary" : "playing");
+  $("ptime").textContent = fmt(player.currentTime) + " / " + fmt(player.duration);
+  if (!seeking) $("seek").value = player.duration ? player.currentTime / player.duration * 1000 : 0;
+}
+["play", "pause", "timeupdate", "loadedmetadata", "ended", "emptied"].forEach(ev => player.addEventListener(ev, updatePlayer));
+let seeking = false;
+$("seek").oninput = () => { seeking = true; $("ptime").textContent = fmt($("seek").value / 1000 * player.duration) + " / " + fmt(player.duration); };
+$("seek").onchange = () => { if (player.duration) player.currentTime = $("seek").value / 1000 * player.duration; seeking = false; };
+$("pplay").onclick = () => {
+  if (!loadedUrl) return;
+  cancelFade();
+  if (player.paused) { player.volume = $("vol").value / 100; player.play().catch(e => $("upmsg").textContent = "Can't play: " + e.message); }
+  else player.pause();
+};
+$("pstop").onclick = () => { cancelFade(); player.pause(); player.currentTime = 0; player.volume = $("vol").value / 100; };
+function cancelFade() { if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; } }
+function fadeOut(ms = 3000) {
+  return new Promise(done => {
+    cancelFade();
+    if (player.paused) return done();
+    const from = player.volume, t0 = performance.now();
+    fadeTimer = setInterval(() => {
+      const k = Math.min(1, (performance.now() - t0) / ms);
+      player.volume = from * (1 - k);
+      if (k >= 1) { cancelFade(); player.pause(); player.currentTime = 0; player.volume = $("vol").value / 100; done(); }
+    }, 50);
+  });
+}
+$("pfade").onclick = () => fadeOut(3000);
+
+let autoNext = false;
+async function nextContestant(name) {
+  if ($("optFade").checked && !player.paused) await fadeOut(1500);
+  autoNext = true;
+  post("/api/next", name ? { name } : {});
+}
+
+function pickSong(name) { uploadFor = name; $("songFile").value = ""; $("songFile").click(); }
+$("songFile").onchange = () => { const f = $("songFile").files[0]; if (f && uploadFor) uploadSong(uploadFor, f); };
+$("pupload").onclick = () => state.contestant && pickSong(state.contestant);
+$("premove").onclick = () => confirm(`Remove the song for ${state.contestant}?`) && post("/api/song/remove", { name: state.contestant });
+function uploadSong(name, file) {
+  const msg = $("upmsg");
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", `/api/song/upload?name=${encodeURIComponent(name)}&filename=${encodeURIComponent(file.name)}`);
+  xhr.upload.onprogress = e => { if (e.lengthComputable) msg.textContent = `Uploading ${file.name} for ${name}… ${Math.round(e.loaded / e.total * 100)}%`; };
+  xhr.onload = () => {
+    let r = {}; try { r = JSON.parse(xhr.responseText); } catch { }
+    msg.textContent = r.ok ? `♪ Song saved for ${name}` : "Upload failed: " + (r.error || xhr.status);
+    setTimeout(() => { if (msg.textContent.startsWith("♪ Song saved")) msg.textContent = ""; }, 3000);
+  };
+  xhr.onerror = () => msg.textContent = "Upload failed (connection).";
+  msg.textContent = `Uploading ${file.name} for ${name}…`;
+  xhr.send(file);
+}
+// drop a file anywhere on the Music section = song for the contestant on stage
+const musicSec = document.querySelector('[data-sec="music"]');
+musicSec.ondragover = e => e.preventDefault();
+musicSec.ondrop = e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && state.contestant) uploadSong(state.contestant, f); };
 
 // ---------- collapsible sections (remembered in this browser) ----------
 const COLLAPSED_DEFAULT = ["lighting", "settings"];

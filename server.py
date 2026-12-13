@@ -11,10 +11,13 @@ Listens on:
              -> /control  operator panel
              -> /events   live updates (Server-Sent Events)
              -> /api/...  JSON API (also usable by ESP32 over HTTP / curl)
+             -> /media/.. contestants' uploaded songs (media/ folder)
 
 Run:  python server.py            (then open http://localhost:8080)
 """
+import hashlib
 import json
+import re
 import queue
 import socket
 import sys
@@ -30,6 +33,11 @@ BASE = Path(__file__).resolve().parent
 WEB = BASE / "web"
 CONFIG_PATH = BASE / "config.json"
 RESULTS_PATH = BASE / "results.csv"
+MEDIA = BASE / "media"          # uploaded songs
+MAX_SONG_BYTES = 300 * 1024 * 1024
+AUDIO_TYPES = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav",
+               ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac",
+               ".webm": "audio/webm", ".mp4": "audio/mp4"}
 ONLINE_TIMEOUT = 6.0  # seconds without heartbeat before a button shows offline
 
 DEFAULT_CONFIG = {
@@ -38,6 +46,7 @@ DEFAULT_CONFIG = {
     "udp_port": 4210,
     "only_accept_when_live": True,
     "queue": [],
+    "songs": {},
     "judges": [
         {"id": 1, "name": "Judge 1"},
         {"id": 2, "name": "Judge 2"},
@@ -110,6 +119,8 @@ class Show:
                 "queue": list(self.queue),
                 "history": list(self.history[-100:]),
                 "lighting": self._lighting_snapshot(),
+                "songs": {n: {"title": v["title"], "url": "/media/" + v["file"]}
+                          for n, v in self.cfg.get("songs", {}).items()},
                 "judges": [
                     {
                         "id": j["id"],
@@ -254,6 +265,45 @@ class Show:
         with self.lock:
             self.cfg["queue"] = list(self.queue)
             CONFIG_PATH.write_text(json.dumps(self.cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # ---------- contestants' songs ----------
+    def set_song(self, name, filename, data):
+        name = name.strip()[:60]
+        ext = Path(filename).suffix.lower()
+        if not name:
+            raise ValueError("no contestant name")
+        if ext not in AUDIO_TYPES:
+            raise ValueError(f"unsupported file type '{ext}' (use {', '.join(sorted(AUDIO_TYPES))})")
+        MEDIA.mkdir(exist_ok=True)
+        safe = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_")[:30] or "song"
+        fname = f"{safe}-{hashlib.sha1(data).hexdigest()[:10]}{ext}"
+        (MEDIA / fname).write_bytes(data)
+        with self.lock:
+            songs = self.cfg.setdefault("songs", {})
+            old = songs.get(name)
+            songs[name] = {"file": fname, "title": Path(filename).name[:120]}
+            self._save()
+            if old and old["file"] != fname:
+                self._drop_file(old["file"])
+        log(f"song for {name}: {filename} ({len(data) // 1024} KB)")
+        self.broadcast()
+
+    def remove_song(self, name):
+        with self.lock:
+            old = self.cfg.get("songs", {}).pop(name, None)
+            self._save()
+            if old:
+                self._drop_file(old["file"])
+        self.broadcast()
+
+    def _drop_file(self, fname):
+        """Delete a song file unless another contestant still uses it."""
+        if any(v["file"] == fname for v in self.cfg.get("songs", {}).values()):
+            return
+        try:
+            (MEDIA / fname).unlink()
+        except OSError:
+            pass
 
     # ---------- lighting desk ----------
     def _sync_lights(self):
@@ -411,6 +461,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+        elif url.path.startswith("/media/"):
+            self.send_media(url.path[len("/media/"):])
         elif url.path == "/events":
             self.events()
         elif url.path == "/api/state":
@@ -421,7 +473,62 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        self.api(urlparse(self.path).path, self.read_body())
+        url = urlparse(self.path)
+        if url.path == "/api/song/upload":
+            return self.upload_song({k: v[0] for k, v in parse_qs(url.query).items()})
+        self.api(url.path, self.read_body())
+
+    def upload_song(self, q):
+        """Raw file body; ?name=<contestant>&filename=<original file name>"""
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 < n <= MAX_SONG_BYTES:
+            return self.send_json({"ok": False, "error": "empty file or larger than 300 MB"}, 400)
+        data = self.rfile.read(n)
+        try:
+            SHOW.set_song(q.get("name", ""), q.get("filename", "song.mp3"), data)
+        except ValueError as e:
+            return self.send_json({"ok": False, "error": str(e)}, 400)
+        self.send_json({"ok": True})
+
+    def send_media(self, fname):
+        """Serve an uploaded song, with Range support so the player can seek."""
+        path = MEDIA / fname
+        if "/" in fname or "\\" in fname or fname.startswith(".") or not path.is_file():
+            return self.send_error(404)
+        size = path.stat().st_size
+        start, end = 0, size - 1
+        m = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range", ""))
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:                                   # last N bytes
+                start = max(0, size - int(m.group(2)))
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.end_headers()
+                return
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Type", AUDIO_TYPES.get(path.suffix.lower(), "application/octet-stream"))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        try:
+            with path.open("rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except OSError:
+            pass   # browser stopped reading (seek / pause)
 
     def api(self, path, data):
         try:
@@ -444,6 +551,8 @@ class Handler(BaseHTTPRequestHandler):
                 SHOW.set_live(data.get("live") in (True, 1, "1", "true", "on"))
             elif path == "/api/contestant":
                 SHOW.set_contestant(str(data.get("name", ""))[:60])
+            elif path == "/api/song/remove":
+                SHOW.remove_song(str(data["name"]))
             elif path == "/api/settings":
                 SHOW.save_settings(data.get("title"), data.get("judges"))
             else:
