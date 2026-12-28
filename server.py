@@ -47,6 +47,7 @@ DEFAULT_CONFIG = {
     "only_accept_when_live": True,
     "queue": [],
     "songs": {},
+    "curtain": "ruby",
     "music_output": "control",   # where songs play: "control" panel or "stage" display
     "judges": [
         {"id": 1, "name": "Judge 1"},
@@ -119,6 +120,8 @@ class Show:
                 "presses": list(self.presses),
                 "queue": list(self.queue),
                 "history": list(self.history[-100:]),
+                "curtain_rgb": self.cfg.get("curtain_rgb", [190, 20, 32]),
+                "curtain": self.cfg.get("curtain", "ruby"),
                 "lighting": self._lighting_snapshot(),
                 "music_output": self.cfg.get("music_output", "control"),
                 "songs": {n: {"title": v["title"], "url": "/media/" + v["file"]}
@@ -298,6 +301,14 @@ class Show:
             if old and old["file"] != fname:
                 self._drop_file(old["file"])
         log(f"song for {name}: {filename} ({len(data) // 1024} KB)")
+        self.broadcast()
+
+    def set_curtain(self, rgb):
+        if not isinstance(rgb, list) or len(rgb) != 3 or any(type(v) is not int or not 0 <= v <= 255 for v in rgb):
+            raise ValueError("RGB must contain three integers from 0 to 255")
+        with self.lock:
+            self.cfg["curtain_rgb"] = rgb
+            self._save()
         self.broadcast()
 
     def set_music_output(self, where):
@@ -573,6 +584,8 @@ class Handler(BaseHTTPRequestHandler):
                 SHOW.set_live(data.get("live") in (True, 1, "1", "true", "on"))
             elif path == "/api/contestant":
                 SHOW.set_contestant(str(data.get("name", ""))[:60])
+            elif path == "/api/curtain":
+                SHOW.set_curtain(data.get("rgb"))
             elif path == "/api/music/output":
                 SHOW.set_music_output(str(data.get("output")))
             elif path == "/api/music/cmd":       # control panel -> stage display
