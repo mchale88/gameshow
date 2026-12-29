@@ -82,6 +82,28 @@
   .mwhere { font-size: 13px; color: #9a9aab; }
   .mwhere.warn { color: #ffb347; }
   #conn { font-size: 12px; padding: 3px 8px; border-radius: 99px; background: #c0283f; display: none; }
+
+
+  /* Violet control desk */
+  .judge.pressed button { background: #b91930; border-color: #ff5266; }
+  body { background: #151122; color: #eee8fa; }
+  main { max-width: 1680px; margin: 0 auto; padding: 24px 28px; }
+  h1 { font-size: 26px; font-weight: 750; border-top: 3px solid #9c7be0; padding-top: 12px; }
+  .sub, .muted, .opts, .mwhere, .ptime, .judge .meta, .lgrid label { color: #b0a4c7; }
+  .sub a, .upmsg, #queue li:first-child .qn::after { color: #c0a8ff; }
+  section { background: #211a32; border: 1px solid #44345e; border-radius: 8px; }
+  section h2 { color: #c6b5e3; }
+  button { background: #392b51; border: 1px solid #57416f; border-radius: 6px; }
+  .primary { background: #a78af2; color: #1b122b; border-color: #bca4ff; }
+  .danger { background: #a62f45; }
+  .judge { background: #2b2040; border-radius: 7px; }
+  .judge.pressed { border-color: #ff5266; background: #e32039; }
+  .badge { background: #ed4058; }
+  .now b, .song b { color: #c3abff; }
+  input[type=text], textarea, .lgrid input, .lgrid select, .ltable input, .msel {
+    background: #181225; border-color: #4b3a63; border-radius: 6px; }
+  input[type=range] { accent-color: #a78af2; }
+  .hist td, .ltable td, #queue li { border-color: #44345e; }
 </style>
 </head>
 <body>
@@ -91,6 +113,15 @@
 
   <div class="layout">
   <div>
+  <section data-sec="curtain" id="curtainControls">
+    <h2>Stage curtains</h2>
+    <div class="row"><label for="curtainPicker">Color</label><input type="color" id="curtainPicker" value="#be1420"></div>
+    <div style="display:grid;gap:10px;margin-top:14px">
+      <div class="row"><label for="sliderR">Red</label><input id="sliderR" type="range" min="0" max="255" style="flex:1"><input id="valueR" aria-label="Red value" type="number" min="0" max="255" style="width:65px"></div>
+      <div class="row"><label for="sliderG">Green</label><input id="sliderG" type="range" min="0" max="255" style="flex:1"><input id="valueG" aria-label="Green value" type="number" min="0" max="255" style="width:65px"></div>
+      <div class="row"><label for="sliderB">Blue</label><input id="sliderB" type="range" min="0" max="255" style="flex:1"><input id="valueB" aria-label="Blue value" type="number" min="0" max="255" style="width:65px"></div>
+    </div>
+  </section>
   <section data-sec="round">
     <h2>Round</h2>
     <div class="now">On stage: <b id="now">—</b></div>
@@ -217,7 +248,39 @@ async function post(path, body = {}) {
   return r.json().catch(() => ({}));
 }
 
+const channels = ["R", "G", "B"];
+let curtainTimer = null, curtainPending = false, latestRGB = [190, 20, 32], revision = 0;
+function showCurtain(rgb) {
+  channels.forEach((ch, i) => {
+    $("slider" + ch).value = rgb[i]; $("value" + ch).value = rgb[i];
+  });
+  $("curtainPicker").value = "#" + rgb.map(v => v.toString(16).padStart(2, "0")).join("");
+}
+function queueCurtain(rgb) {
+  showCurtain(rgb); curtainPending = true; latestRGB = rgb; revision++;
+  if (curtainTimer !== null) return;
+  curtainTimer = setTimeout(async () => {
+    curtainTimer = null;
+    const sent = revision;
+    try { await post("/api/curtain", {rgb: latestRGB}); }
+    finally { if (sent === revision) curtainPending = false; }
+  }, 80);
+}
+channels.forEach((ch, i) => {
+  for (const prefix of ["slider", "value"]) {
+    $(prefix + ch).addEventListener("input", e => {
+      if (e.target.value === "") return;
+      const rgb = channels.map(c => Number($("slider" + c).value));
+      rgb[i] = Math.max(0, Math.min(255, Math.round(Number(e.target.value) || 0)));
+      queueCurtain(rgb);
+    });
+  }
+});
+$("curtainPicker").addEventListener("input", e => {
+  queueCurtain([1, 3, 5].map(i => parseInt(e.target.value.slice(i, i + 2), 16)));
+});
 function render(s) {
+  if (!curtainPending && !$("curtainControls").contains(document.activeElement)) showCurtain(s.curtain_rgb || [190, 20, 32]);
   const live = $("live");
   live.textContent = s.live ? "● LIVE – buttons armed" : "❚❚ PAUSED – buttons ignored";
   live.className = "big " + (s.live ? "live-on" : "live-off");
@@ -240,7 +303,7 @@ function render(s) {
       ${j.online && j.rssi != null ? ` · wifi ${j.rssi} dBm` : ""} · ID ${j.id}
       ${j.online && /^\d+\.\d+\.\d+\.\d+$/.test(j.ip || "") ? ` · <a href="http://${j.ip}/" target="_blank" style="color:#8ab4ff">⚙ button settings</a>` : ""}</div>`;
     d.querySelector(".nm").textContent = j.name;
-    if (j.pressed) d.querySelector(".nm").insertAdjacentHTML("afterend", `<div class="wants"><span class="badge">#${j.order} WANTS YOU</span></div>`);
+    if (j.pressed) d.querySelector(".nm").insertAdjacentHTML("afterend", `<div class="wants"><span class="badge">#${j.order}</span></div>`);
     const b = document.createElement("button");
     b.textContent = j.pressed ? "Undo" : "Test press";
     b.onclick = () => post(j.pressed ? "/api/unpress" : "/api/press", { judge: j.id });
